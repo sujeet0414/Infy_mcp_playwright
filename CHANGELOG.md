@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.1.19] - 2026-08-24
+
+### Added
+- Multi-step user actions on `POST /run-test` via `steps` (click, type, press, wait, assertText, screenshot).
+- Legacy request fields `type`, `press`, and `click` now run as steps after the page loads.
+- Step results are included in the API response and HTML/JSON reports.
+
 ## [1.1.18] - 2026-06-09
 
 ### Added

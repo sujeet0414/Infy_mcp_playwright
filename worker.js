@@ -37,6 +37,162 @@ function safeFileName(name) {
         .substring(0, 50);
 }
 
+function normalizeSteps(data) {
+
+    if (Array.isArray(data.steps) && data.steps.length) {
+        return data.steps;
+    }
+
+    const steps = [];
+
+    if (data.type && data.type.selector) {
+        steps.push({
+            action: 'type',
+            selector: data.type.selector,
+            value: data.type.value
+        });
+    }
+
+    if (data.click && data.click.selector) {
+        steps.push({
+            action: 'click',
+            selector: data.click.selector
+        });
+    }
+
+    if (data.press) {
+        steps.push({
+            action: 'press',
+            key: typeof data.press === 'string'
+                ? data.press
+                : data.press.key
+        });
+    }
+
+    return steps;
+}
+
+async function runSteps(page, steps) {
+
+    const results = [];
+
+    for (let index = 0; index < steps.length; index++) {
+
+        const step = steps[index];
+        const action = step.action;
+        const started = Date.now();
+
+        try {
+
+            switch (action) {
+
+                case 'click':
+                    await page.click(step.selector, {
+                        timeout: step.timeout || 15000
+                    });
+                    break;
+
+                case 'type':
+                case 'fill':
+                    await page.fill(
+                        step.selector,
+                        String(step.value ?? ''),
+                        {
+                            timeout: step.timeout || 15000
+                        }
+                    );
+                    break;
+
+                case 'press': {
+                    const key = step.key || step.value;
+
+                    if (step.selector) {
+                        await page.press(step.selector, key, {
+                            timeout: step.timeout || 15000
+                        });
+                    } else {
+                        await page.keyboard.press(key);
+                    }
+                    break;
+                }
+
+                case 'wait':
+                    if (step.selector) {
+                        await page.waitForSelector(step.selector, {
+                            timeout: step.timeout || 15000
+                        });
+                    } else {
+                        await page.waitForTimeout(step.timeout || 1000);
+                    }
+                    break;
+
+                case 'assertText': {
+                    const text = await page.textContent(step.selector, {
+                        timeout: step.timeout || 15000
+                    });
+
+                    if (!text || !text.includes(step.text)) {
+                        throw new Error(
+                            `Expected text "${step.text}" in ${step.selector}, got "${text || ''}"`
+                        );
+                    }
+                    break;
+                }
+
+                case 'screenshot': {
+                    const screenshotPath =
+                        `artifacts/step-${safeFileName(step.name || String(index + 1))}-${Date.now()}.png`;
+
+                    await page.screenshot({
+                        path: screenshotPath,
+                        fullPage: true
+                    });
+
+                    results.push({
+                        step: index + 1,
+                        action,
+                        name: step.name || '',
+                        result: 'PASSED',
+                        duration: Date.now() - started,
+                        screenshot: screenshotPath
+                    });
+                    continue;
+                }
+
+                default:
+                    throw new Error(`Unknown action: ${action}`);
+            }
+
+            results.push({
+                step: index + 1,
+                action,
+                selector: step.selector || '',
+                result: 'PASSED',
+                duration: Date.now() - started
+            });
+
+        } catch (err) {
+
+            results.push({
+                step: index + 1,
+                action,
+                selector: step.selector || '',
+                result: 'FAILED',
+                error: err.message,
+                duration: Date.now() - started
+            });
+
+            const failed = new Error(
+                `Step ${index + 1} (${action}) failed: ${err.message}`
+            );
+            failed.stepResults = results;
+            throw failed;
+        }
+    }
+
+    return results;
+}
+
 module.exports.runTest = async (data) => {
 
     ensureArtifacts();
@@ -254,6 +410,19 @@ module.exports.runTest = async (data) => {
 
                 return {};
             });
+
+        const steps = normalizeSteps(data);
+        let stepResults = [];
+
+        if (steps.length) {
+
+            console.log(
+                "Running steps:",
+                steps.length
+            );
+
+            stepResults = await runSteps(page, steps);
+        }
 
         // EMPTY PAGE DETECTION
         const bodyText =
@@ -567,6 +736,8 @@ JS Errors: ${jsErrors.length}
 Failed APIs: ${networkFailures.length}
 Slow APIs: ${slowApis.length}
 Accessibility Issues: ${accessibilityIssues.length}
+Steps: ${stepResults.length}
+Failed Steps: ${stepResults.filter(s => s.result === 'FAILED').length}
 
 `;
 
@@ -616,6 +787,8 @@ Accessibility Issues: ${accessibilityIssues.length}
             slowApis,
 
             accessibilityIssues,
+
+            stepResults,
 
             checkedPages
         };
@@ -696,7 +869,42 @@ font-weight:bold;
 <h3>Failed APIs: ${networkFailures.length}</h3>
 <h3>Slow APIs: ${slowApis.length}</h3>
 <h3>Accessibility Issues: ${accessibilityIssues.length}</h3>
+<h3>Steps: ${stepResults.length}</h3>
 
+${stepResults.length ? `
+<h3>User Steps</h3>
+<table>
+
+<tr>
+<th>Step</th>
+<th>Action</th>
+<th>Selector</th>
+<th>Result</th>
+<th>Duration (ms)</th>
+</tr>
+
+${stepResults.map(step => `
+
+<tr>
+
+<td>${step.step}</td>
+<td>${step.action}</td>
+<td>${step.selector || step.name || ''}</td>
+<td class="${
+    step.result === 'PASSED'
+        ? 'passed'
+        : 'failed'
+}">${step.result}</td>
+<td>${step.duration}</td>
+
+</tr>
+
+`).join('')}
+
+</table>
+` : ''}
+
+<h3>Checked Pages</h3>
 <table>
 
 <tr>
@@ -804,6 +1012,8 @@ ${page.redirected || false}
 
             accessibilityIssues,
 
+            stepResults,
+
             checkedPages,
 
             aiSummary,
@@ -846,6 +1056,9 @@ ${page.redirected || false}
 
             error:
                 error.message,
+
+            stepResults:
+                error.stepResults || [],
 
             screenshot:
                 failureScreenshot

@@ -72,10 +72,40 @@ curl -X POST http://localhost:3000/run-test \
 | Field | Description |
 |-------|-------------|
 | `url` | Page URL to open (required) |
-| `type` | `{ selector, value }` — fill an input |
+| `steps` | Array of user actions to run after the page loads (see below) |
+| `type` | `{ selector, value }` — fill an input (legacy single-step shortcut) |
 | `press` | Keyboard key (e.g. `"Enter"`) |
 | `click` | `{ selector }` — click an element |
 | `checkLinks` | `{ selector }` — visit each matching link and report status |
+
+### Multi-step actions
+
+After the page loads, `steps` runs a real user flow. Each step is recorded in `stepResults`. If a step fails, the test stops and returns `status: "failed"` with the failed step.
+
+| `action` | Fields | What it does |
+|----------|--------|--------------|
+| `click` | `selector`, optional `timeout` | Click an element |
+| `type` / `fill` | `selector`, `value`, optional `timeout` | Clear and type into an input |
+| `press` | `key` (or `value`), optional `selector` | Press a keyboard key |
+| `wait` | `selector` and/or `timeout` | Wait for an element, or wait a number of ms |
+| `assertText` | `selector`, `text` | Fail if the element does not contain `text` |
+| `screenshot` | optional `name` | Save a full-page screenshot under `artifacts/` |
+
+```bash
+curl -X POST http://localhost:3000/run-test \
+  -H "Content-Type: application/json" \
+  -d '{
+    "url": "https://example.com/login",
+    "steps": [
+      { "action": "type", "selector": "#email", "value": "user@test.com" },
+      { "action": "type", "selector": "#password", "value": "secret" },
+      { "action": "click", "selector": "button[type=submit]" },
+      { "action": "wait", "selector": ".dashboard", "timeout": 10000 },
+      { "action": "assertText", "selector": "h1", "text": "Welcome" },
+      { "action": "screenshot", "name": "after-login" }
+    ]
+  }'
+```
 
 ### Programmatic API
 
@@ -105,7 +135,7 @@ const result = await runTest({
 
 - **Artifacts & reports:** saved under `artifacts/`, `videos/`, `json-reports/` and `reports/`. The worker writes a JSON report (`json-reports/report-<ts>.json`) and an HTML report (`reports/report-<ts>.html`) and stores screenshots in `artifacts/`.
 
-- **Response object:** the API returns a structured object containing `status`, `browser`, `loadTime`, `performanceMetrics`, `memoryUsage`, `seo`, `totalPages`, `passed`, `failed`, `brokenImages`, `consoleErrors`, `jsErrors`, `failedRequests`, `networkFailures`, `slowApis`, `accessibilityIssues`, `checkedPages`, `aiSummary`, `htmlReport`, `jsonReport`, and `screenshot` (final screenshot path).
+- **Response object:** the API returns a structured object containing `status`, `browser`, `loadTime`, `performanceMetrics`, `memoryUsage`, `seo`, `totalPages`, `passed`, `failed`, `brokenImages`, `consoleErrors`, `jsErrors`, `failedRequests`, `networkFailures`, `slowApis`, `accessibilityIssues`, `stepResults`, `checkedPages`, `aiSummary`, `htmlReport`, `jsonReport`, and `screenshot` (final screenshot path).
 
 Example curl request using the new options:
 
